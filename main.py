@@ -1,47 +1,28 @@
-# from voice.tts import speak
-# from voice.recorder import record_audio
-# from voice.stt import transcribe
-# from llm.preference_extractor import extract_preferences
-# from memory.user_store import UserStore
-# from memory.aggregator import aggregate_preferences
-# from llm.itinerary_generator import generate_itinerary
-# from core.planner import plan_trip
-# import json
+"""FastAPI entry point for the Travel AI backend."""
+
+import logging
+import os
 
 from fastapi import FastAPI
+
 from api.routes import router
 
-app = FastAPI()
+
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(name)s - %(message)s",
+)
+
+app = FastAPI(
+    title="Travel AI",
+    version="0.2.0",
+    description="Guided, multi-user voice travel itinerary planning.",
+)
 app.include_router(router)
 
-# store = UserStore()
 
-# trip_id = "trip_puri"
+@app.get("/health", tags=["health"])
+def health_check() -> dict[str, str]:
+    """Small health endpoint for local checks and future deployment probes."""
 
-# while True:
-#     user_id = input("\nEnter user name (or 'done'): ").lower()
-
-#     if user_id == "done":
-#         break
-
-#     audio_file = record_audio()
-#     print("Recorded file:", audio_file)
-
-#     text = transcribe(audio_file)
-#     print("\n Final text: ", text)
-
-#     result = plan_trip(
-#         user_id=user_id,
-#         text=text,
-#         trip_id=trip_id,
-#         store=store
-#     )
-#     print("\nExtracted:", result["preferences"])
-#     print("\nGroup Interests:", result["group_interests"])
-
-# itinerary = result["itinerary"]
-# print("\nGenerated Itinerary:\n")
-# print(itinerary)
-
-
-# speak(json.dumps(itinerary))
+    return {"status": "ok"}
