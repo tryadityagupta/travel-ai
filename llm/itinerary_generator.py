@@ -1,52 +1,83 @@
-## 3b. LLM Layer part 2 ##
-# Generates plan
+"""Generate the final group itinerary after preference collection is complete."""
 
-import os
-from dotenv import load_dotenv
-from openai import OpenAI
+from __future__ import annotations
+
 import json
+import logging
+from typing import Any
 
-load_dotenv()
+from openai import OpenAI
 
-client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+from config import settings
 
 
-def generate_itinerary(destination, days, interests):
-    prompt = f"""
-You are an expert travel planner.
+logger = logging.getLogger(__name__)
 
-Destination: {destination}
-Trip duration: {days} days
 
-Group interests:
-{interests}
+def _get_client() -> OpenAI:
+    if not settings.openai_api_key:
+        raise RuntimeError("OPENAI_API_KEY is not configured.")
+    return OpenAI(api_key=settings.openai_api_key)
 
-Create a balanced travel itinerary that satisfies all users.
-Return ONLY valid JSON in this format:
 
-{{
-        "day_1": ["activity 1", "activity 2"],
-  "day_2": ["activity 1", "activity 2"]
-}}
-"""
-    response = client.chat.completions.create(
-        model="gpt-4o",
+def generate_itinerary(
+    *,
+    trip_details: dict[str, Any],
+    group_interests: list[str],
+    participants: list[dict[str, Any]],
+) -> dict[str, list[str]]:
+    """Ask the itinerary model for a balanced plan in a predictable JSON shape."""
+
+    duration = (
+        f"{trip_details['duration_value']} {trip_details['duration_unit']}"
+    )
+    response = _get_client().chat.completions.create(
+        model=settings.itinerary_generation_model,
+        response_format={"type": "json_object"},
         messages=[
             {
+                "role": "system",
+                "content": (
+                    "You are an expert group travel planner. Create a realistic, "
+                    "balanced itinerary. Honor the stated budget as a hard constraint. "
+                    "Give every participant's clear interests representation where feasible; "
+                    "frequency is a priority signal, not permission to ignore a minority. "
+                    "Return only a JSON object whose keys are itinerary periods such as "
+                    "day_1 or hour_1 and whose values are lists of short activity strings."
+                ),
+            },
+            {
                 "role": "user",
-                "content": prompt
-            }
-        ]
+                "content": json.dumps(
+                    {
+                        "destination": trip_details["destination"],
+                        "total_group_budget": trip_details["budget"],
+                        "duration": duration,
+                        "frequency_ranked_group_interests": group_interests,
+                        "participant_preferences": participants,
+                    }
+                ),
+            },
+        ],
     )
 
-    content = response.choices[0].message.content
-    content = content.replace("```json", "").replace("```", "").strip()
-
+    content = response.choices[0].message.content or "{}"
     try:
-        itinerary = json.loads(content)
-    except:
-        itinerary = {
-            "error": "Invalid response"
-        }
+        payload = json.loads(content)
+    except json.JSONDecodeError:
+        logger.warning("Itinerary generator returned invalid JSON.")
+        return {"error": ["The itinerary model returned an invalid response."]}
 
-    return itinerary
+    if not isinstance(payload, dict):
+        return {"error": ["The itinerary model did not return an itinerary object."]}
+
+    itinerary: dict[str, list[str]] = {}
+    for period, activities in payload.items():
+        if not isinstance(period, str):
+            continue
+        if isinstance(activities, list):
+            itinerary[period] = [str(activity) for activity in activities]
+        elif isinstance(activities, str):
+            itinerary[period] = [activities]
+
+    return itinerary or {"error": ["The itinerary model returned no activities."]}

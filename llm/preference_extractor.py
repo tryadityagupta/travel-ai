@@ -1,78 +1,61 @@
-## 3a. LLM Layer Part 1 ##
-# extracts info
+"""Convert a participant's free-form statement into stable interest categories."""
+
+from __future__ import annotations
 
 import json
+import logging
+from typing import Any
+
 from openai import OpenAI
-from dotenv import load_dotenv
-import os
 
-load_dotenv()
-api_key = os.getenv("OPENAI_API_KEY")
-
-client = OpenAI(api_key=api_key)
+from config import settings
 
 
-def extract_preferences(text: str):
-    prompt = f"""
-You are extracting travel preferences from user input.
+logger = logging.getLogger(__name__)
 
-Your job:
-- Identify user interests
-- Group them into meaningful travel categories
 
-Extract:
-- interests
-- destination (if mentioned)
-- duration (number of days if mentioned)
+def _get_client() -> OpenAI:
+    if not settings.openai_api_key:
+        raise RuntimeError("OPENAI_API_KEY is not configured.")
+    return OpenAI(api_key=settings.openai_api_key)
 
-Return JSON:
-{{
-        "interests": [...],
-    "destination": "...",
-    "days": number
-}}
 
-Examples of categories:
-- food
-- adventure
-- culture
-- relaxation
-- nature
-- nightlife
-- wildlife
+def extract_preferences(statement: str) -> dict[str, list[str]]:
+    """Extract normalized interests, returning an empty list on malformed output."""
 
-Rules:
-- Assume input is in English only
-- Ignore any non-English words or unclear text
-- Convert specific activities into broader categories
-  Example:
-    swimming → water activities
-    temples → culture
-    bike riding → adventure
-
-- If input is unclear or noisy, return empty list
-
-Return ONLY JSON.
-
-Example:
-Input: I like swimming and bike rides
-Output: {{"interests": ["water activities", "adventure"]}}
-
-Sentence:
-{text}
-"""
-    response = client.chat.completions.create(
-        model="gpt-4o-mini",
+    response = _get_client().chat.completions.create(
+        model=settings.preference_extraction_model,
+        response_format={"type": "json_object"},
         messages=[
-            {"role": "user", "content": prompt}
-        ]
+            {
+                "role": "system",
+                "content": (
+                    "Extract travel interests from one participant statement. "
+                    "Return JSON only with exactly one key: interests. "
+                    "The value must be a list of concise lowercase travel categories. "
+                    "Map specific requests to useful categories, for example temples "
+                    "to culture, beaches to beach, and seafood to food. "
+                    "If no preference is clear, return an empty list."
+                ),
+            },
+            {"role": "user", "content": statement},
+        ],
     )
 
-    content = response.choices[0].message.content
+    content = response.choices[0].message.content or "{}"
+    try:
+        payload: Any = json.loads(content)
+    except json.JSONDecodeError:
+        logger.warning("Preference extractor returned invalid JSON.")
+        return {"interests": []}
 
-    print("LLM raw output:", content)
+    raw_interests = payload.get("interests", []) if isinstance(payload, dict) else []
+    if not isinstance(raw_interests, list):
+        return {"interests": []}
 
-    content = content.replace("```json", "").replace("```", "").strip()
-    data = json.loads(content)
-
-    return data
+    interests = [
+        interest.strip().lower()
+        for interest in raw_interests
+        if isinstance(interest, str) and interest.strip()
+    ]
+    return {"interests": list(dict.fromkeys(interests))}
