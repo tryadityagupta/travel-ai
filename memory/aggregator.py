@@ -1,19 +1,22 @@
-## 4b. Memory Layer part 2 ##
-# combines preferences
+"""Group-level preference aggregation."""
+
+from __future__ import annotations
 
 from collections import Counter
+from typing import Any
 
 
-def aggregate_preferences(trip_data):
-    interests = []
+def aggregate_preferences(trip_data: dict[str, Any]) -> list[str]:
+    """Rank interests by how many distinct participants selected them.
 
-    users = trip_data.get("users", {})
+    Each participant's preferences are deduplicated before storage, so a person
+    cannot increase a category's rank by repeating it in one answer.
+    """
 
-    for user in users:
-        interests.extend(users[user]["interests"])
+    interests = [
+        interest
+        for user in trip_data.get("users", {}).values()
+        for interest in user.get("interests", [])
+    ]
 
-    counts = Counter(interests)
-
-    sorted_interests = [i for i, _ in counts.most_common()]
-
-    return sorted_interests
+    return [interest for interest, _count in Counter(interests).most_common()]
