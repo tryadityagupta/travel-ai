@@ -1,40 +1,68 @@
-## 2. Core Layer ##
-# Brain coordinator
-# It connects everything together
-# text -> preference -> memory -> itinerary
+"""Application orchestration for capturing preferences and planning a trip."""
 
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from llm.itinerary_generator import generate_itinerary
 from llm.preference_extractor import extract_preferences
 from memory.aggregator import aggregate_preferences
-from llm.itinerary_generator import generate_itinerary
+from memory.user_store import UserStore
 
 
-def plan_trip(user_id, text, trip_id, store):
-    # Step 1: Extract preferences
-    prefs = extract_preferences(text)
+logger = logging.getLogger(__name__)
 
-    interests = prefs.get("interests", [])
 
-    # Step 2: Update memory (append, not overwrite)
-    if interests:
-        existing = store.trips.get(trip_id, {}).get(
-            "users", {}).get(user_id, {}).get("interests", [])
-        updated = list(set(existing + interests))
+def capture_preference(
+    *,
+    trip_id: str,
+    user_id: str,
+    speaker_name: str,
+    statement: str,
+    store: UserStore,
+) -> dict[str, list[str]]:
+    """Extract one speaker's interests and append them to the trip memory."""
 
-        store.add_preference(trip_id, user_id, updated)
+    preferences = extract_preferences(statement)
+    store.add_preference(
+        trip_id=trip_id,
+        user_id=user_id,
+        display_name=speaker_name,
+        interests=preferences["interests"],
+    )
+    logger.info("Captured preferences for user '%s' in trip '%s'.", user_id, trip_id)
+    return preferences
 
-    # Step 3: Aggregate group preferences
+
+def plan_trip(*, trip_id: str, store: UserStore) -> dict[str, Any]:
+    """Aggregate completed group memory and generate the final itinerary.
+
+    This function deliberately runs only after the voice client confirms every
+    participant has spoken. Preference extraction happens earlier, once per turn.
+    """
+
     trip_data = store.get_trip(trip_id)
+    trip_details = trip_data["trip_details"]
+    participants = [
+        {
+            "speaker_name": user["display_name"],
+            "interests": user["interests"],
+        }
+        for user in trip_data["users"].values()
+    ]
     group_interests = aggregate_preferences(trip_data)
-
-    # Step 4: Generate itinerary
     itinerary = generate_itinerary(
-        destination=prefs.get("destination", "Puri"),
-        days=prefs.get("days", 3),
-        interests=group_interests
+        trip_details=trip_details,
+        group_interests=group_interests,
+        participants=participants,
     )
 
+    logger.info("Generated itinerary for trip '%s'.", trip_id)
     return {
-        "preferences": prefs,
+        "trip_id": trip_id,
+        "trip_details": trip_details,
+        "participants": participants,
         "group_interests": group_interests,
-        "itinerary": itinerary
+        "itinerary": itinerary,
     }
